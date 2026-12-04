@@ -213,28 +213,30 @@
     )
     // {
       hydraJobs = {
-        x86_64-linux = {
-          full =
-            let
-              pkgs = nixpkgs.legacyPackages.x86_64-linux;
-              lib = pkgs.lib;
-              packageOutputs = lib.filterAttrs (_: lib.isDerivation) self.packages.x86_64-linux;
-              nixosOutputs = lib.mapAttrs (_: config: config.config.system.build.toplevel) (
-                lib.filterAttrs (
-                  _: config:
-                  let
-                    toplevel = config.config.system.build.toplevel or null;
-                  in
-                  toplevel != null && toplevel.system == "x86_64-linux"
-                ) (self.nixosConfigurations or { })
-              );
-            in
-            pkgs.buildEnv {
+        x86_64-linux =
+          let
+            pkgs = nixpkgs.legacyPackages.x86_64-linux;
+            lib = pkgs.lib;
+            packageOutputs = lib.filterAttrs (_: lib.isDerivation) self.packages.x86_64-linux;
+            nixosOutputs = lib.mapAttrs (_: config: config.config.system.build.toplevel) (
+              lib.filterAttrs (
+                _: config:
+                let
+                  toplevel = config.config.system.build.toplevel or null;
+                in
+                toplevel != null && toplevel.system == "x86_64-linux"
+              ) (self.nixosConfigurations or { })
+            );
+          in
+          packageOutputs
+          // lib.mapAttrs' (name: path: lib.nameValuePair "system-${name}" path) nixosOutputs
+          // {
+            full = pkgs.buildEnv {
               name = "simple-nix-update-gui-full";
               paths = lib.attrValues (packageOutputs // nixosOutputs);
             };
-          checks = self.checks.x86_64-linux;
-        };
+            checks = self.checks.x86_64-linux;
+          };
       };
       lib.mkBinary = mkBinary;
       nixosModules.default = import ./modules/nixos.nix self;
