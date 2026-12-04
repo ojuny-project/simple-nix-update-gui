@@ -80,13 +80,16 @@ struct Settings {
 
 fn build_settings(args: &Args) -> Settings {
     let file = load_settings_file();
+    build_settings_from(args, &file)
+}
 
+fn build_settings_from(args: &Args, file: &HashMap<String, String>) -> Settings {
     let (flake_uri, flake_uri_source) =
-        resolve_str(&args.flake_uri, "SNU_FLAKE_URI", &file, "path:/etc/nixos");
+        resolve_str(&args.flake_uri, "SNU_FLAKE_URI", file, "path:/etc/nixos");
     tracing::info!(setting = "flake_uri", value = %flake_uri, source = flake_uri_source);
 
     let (system_name, system_name_source) =
-        resolve_str(&args.system_name, "SNU_SYSTEM_NAME", &file, "");
+        resolve_str(&args.system_name, "SNU_SYSTEM_NAME", file, "");
     let (system_name, system_name_source) = if system_name.is_empty() {
         (get_hostname(), "builtin default")
     } else {
@@ -95,13 +98,13 @@ fn build_settings(args: &Args) -> Settings {
     tracing::info!(setting = "system_name", value = %system_name, source = system_name_source);
 
     let (check_interval, check_interval_source) =
-        resolve_str(&args.check_interval, "SNU_CHECK_INTERVAL", &file, "1h");
+        resolve_str(&args.check_interval, "SNU_CHECK_INTERVAL", file, "1h");
     tracing::info!(setting = "check_interval", value = %check_interval, source = check_interval_source);
 
     let (bus_name, bus_name_source) = resolve_str(
         &args.bus_name,
         "SNU_BUS_NAME",
-        &file,
+        file,
         "org.simple_nix_update_gui.Daemon",
     );
     tracing::info!(setting = "bus_name", value = %bus_name, source = bus_name_source);
@@ -109,13 +112,13 @@ fn build_settings(args: &Args) -> Settings {
     let (clone_path, clone_path_source) = resolve_str(
         &args.clone_path,
         "SNU_CLONE_PATH",
-        &file,
+        file,
         "$HOME/repos/nix-config",
     );
     let clone_path = expand_home(&clone_path);
     tracing::info!(setting = "clone_path", value = %clone_path, source = clone_path_source);
 
-    let (use_nom, use_nom_source) = resolve_bool(&args.use_nom, "SNU_USE_NOM", &file, true);
+    let (use_nom, use_nom_source) = resolve_bool(&args.use_nom, "SNU_USE_NOM", file, true);
     tracing::info!(
         setting = "use_nom",
         value = use_nom,
@@ -123,7 +126,7 @@ fn build_settings(args: &Args) -> Settings {
     );
 
     let (auto_notify, auto_notify_source) =
-        resolve_bool(&args.auto_notify, "SNU_AUTO_NOTIFY", &file, true);
+        resolve_bool(&args.auto_notify, "SNU_AUTO_NOTIFY", file, true);
     tracing::info!(
         setting = "auto_notify",
         value = auto_notify,
@@ -228,8 +231,12 @@ fn parse_bool(value: &str) -> Option<bool> {
 }
 
 fn load_settings_file() -> HashMap<String, String> {
+    load_settings_file_from(SETTINGS_FILE)
+}
+
+fn load_settings_file_from(path: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    match std::fs::read_to_string(SETTINGS_FILE) {
+    match std::fs::read_to_string(path) {
         Ok(content) => {
             for line in content.lines() {
                 let line = line.trim();
@@ -240,17 +247,13 @@ fn load_settings_file() -> HashMap<String, String> {
                     map.insert(key.trim().to_string(), value.trim().to_string());
                 }
             }
-            tracing::info!(
-                path = SETTINGS_FILE,
-                entries = map.len(),
-                "loaded settings file"
-            );
+            tracing::info!(path = path, entries = map.len(), "loaded settings file");
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            tracing::info!(path = SETTINGS_FILE, "settings file not present");
+            tracing::info!(path = path, "settings file not present");
         }
         Err(error) => {
-            tracing::warn!(path = SETTINGS_FILE, error = %error, "could not read settings file");
+            tracing::warn!(path = path, error = %error, "could not read settings file");
         }
     }
     map
@@ -402,6 +405,9 @@ struct Window {
     progress_scroller: ScrolledWindow,
     rebuild_buttons: Vec<Button>,
 }
+
+#[cfg(test)]
+mod tests;
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<()> {
@@ -728,32 +734,9 @@ fn show_store_stats(ui: &Rc<RefCell<Option<Window>>>, stats: &Result<Box<StoreSt
     };
     match stats {
         Ok(stats) => {
-            let free_pct = percent_of(stats.disk_free_bytes, stats.disk_total_bytes);
-            match stats.store_bytes {
-                Some(store_bytes) => {
-                    let store_pct = percent_of(store_bytes, stats.disk_total_bytes);
-                    // The database estimate stands in until a du walk
-                    // finishes, so it carries a tilde.
-                    let marker = if stats.accurate { "" } else { "~" };
-                    window.store_size_label.set_text(&format!(
-                        "Nix store: {marker}{} ({}% of disk)",
-                        format_gb(store_bytes),
-                        store_pct
-                    ));
-                }
-                None => {
-                    window.store_size_label.set_text("Nix store: unavailable");
-                }
-            }
-            window.disk_free_label.set_text(&format!(
-                "Disk free: {} ({}%)",
-                format_gb(stats.disk_free_bytes),
-                free_pct
-            ));
-            window.disk_total_label.set_text(&format!(
-                "Disk total: {}",
-                format_gb(stats.disk_total_bytes)
-            ));
+            window.store_size_label.set_text(&store_size_text(stats));
+            window.disk_free_label.set_text(&disk_free_text(stats));
+            window.disk_total_label.set_text(&disk_total_text(stats));
         }
         Err(reason) => {
             tracing::warn!(reason = %reason, "store stats unavailable");
@@ -762,6 +745,35 @@ fn show_store_stats(ui: &Rc<RefCell<Option<Window>>>, stats: &Result<Box<StoreSt
             window.disk_total_label.set_text("Disk total: unavailable");
         }
     }
+}
+
+fn store_size_text(stats: &StoreStats) -> String {
+    match stats.store_bytes {
+        Some(store_bytes) => {
+            let store_pct = percent_of(store_bytes, stats.disk_total_bytes);
+            // The database estimate stands in until a du walk finishes, so it
+            // carries a tilde.
+            let marker = if stats.accurate { "" } else { "~" };
+            format!(
+                "Nix store: {marker}{} ({}% of disk)",
+                format_gb(store_bytes),
+                store_pct
+            )
+        }
+        None => "Nix store: unavailable".to_string(),
+    }
+}
+
+fn disk_free_text(stats: &StoreStats) -> String {
+    format!(
+        "Disk free: {} ({}%)",
+        format_gb(stats.disk_free_bytes),
+        percent_of(stats.disk_free_bytes, stats.disk_total_bytes)
+    )
+}
+
+fn disk_total_text(stats: &StoreStats) -> String {
+    format!("Disk total: {}", format_gb(stats.disk_total_bytes))
 }
 
 fn build_window(

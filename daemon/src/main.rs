@@ -49,8 +49,11 @@ struct Settings {
 
 fn build_settings(args: &Args) -> anyhow::Result<Settings> {
     let file = load_settings_file();
+    build_settings_from(args, &file)
+}
 
-    let (flake_uri, flake_uri_source) = resolve_str(&args.flake_uri, "SNU_FLAKE_URI", &file, "");
+fn build_settings_from(args: &Args, file: &HashMap<String, String>) -> anyhow::Result<Settings> {
+    let (flake_uri, flake_uri_source) = resolve_str(&args.flake_uri, "SNU_FLAKE_URI", file, "");
     if flake_uri.is_empty() {
         anyhow::bail!(
             "missing flake URI: pass --flake-uri, set SNU_FLAKE_URI, or create {SETTINGS_FILE}"
@@ -59,7 +62,7 @@ fn build_settings(args: &Args) -> anyhow::Result<Settings> {
     info!(setting = "flake_uri", value = %flake_uri, source = flake_uri_source);
 
     let (system_name, system_name_source) =
-        resolve_str(&args.system_name, "SNU_SYSTEM_NAME", &file, "");
+        resolve_str(&args.system_name, "SNU_SYSTEM_NAME", file, "");
     let system_name = if system_name.is_empty() {
         None
     } else {
@@ -68,13 +71,13 @@ fn build_settings(args: &Args) -> anyhow::Result<Settings> {
     info!(setting = "system_name", value = ?system_name, source = system_name_source);
 
     let (check_interval, check_interval_source) =
-        resolve_str(&args.check_interval, "SNU_CHECK_INTERVAL", &file, "1h");
+        resolve_str(&args.check_interval, "SNU_CHECK_INTERVAL", file, "1h");
     info!(setting = "check_interval", value = %check_interval, source = check_interval_source);
 
     let (bus_name, bus_name_source) = resolve_str(
         &args.bus_name,
         "SNU_BUS_NAME",
-        &file,
+        file,
         "org.simple_nix_update_gui.Daemon",
     );
     info!(setting = "bus_name", value = %bus_name, source = bus_name_source);
@@ -108,8 +111,12 @@ fn resolve_str(
 }
 
 fn load_settings_file() -> HashMap<String, String> {
+    load_settings_file_from(SETTINGS_FILE)
+}
+
+fn load_settings_file_from(path: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    match std::fs::read_to_string(SETTINGS_FILE) {
+    match std::fs::read_to_string(path) {
         Ok(content) => {
             for line in content.lines() {
                 let line = line.trim();
@@ -120,17 +127,13 @@ fn load_settings_file() -> HashMap<String, String> {
                     map.insert(key.trim().to_string(), value.trim().to_string());
                 }
             }
-            info!(
-                path = SETTINGS_FILE,
-                entries = map.len(),
-                "loaded settings file"
-            );
+            info!(path = path, entries = map.len(), "loaded settings file");
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            info!(path = SETTINGS_FILE, "settings file not present");
+            info!(path = path, "settings file not present");
         }
         Err(error) => {
-            warn!(path = SETTINGS_FILE, error = %error, "could not read settings file");
+            warn!(path = path, error = %error, "could not read settings file");
         }
     }
     map
@@ -296,6 +299,30 @@ fn get_hostname() -> String {
         .to_string()
 }
 
+fn eval_attribute(flake_uri: &str, system_name: &str) -> String {
+    format!(
+        "{}#nixosConfigurations.{}.config.system.build.toplevel",
+        flake_uri.trim_end_matches('/'),
+        system_name
+    )
+}
+
+fn initial_state(settings: &Settings) -> UpdateState {
+    UpdateState {
+        has_update: false,
+        current_system: "unknown".to_string(),
+        remote_system: None,
+        last_error: None,
+        last_check: chrono::Local::now().to_rfc3339(),
+        flake_uri: settings.flake_uri.clone(),
+        system_name: settings
+            .system_name
+            .clone()
+            .unwrap_or_else(|| "unknown".to_string()),
+        checking: false,
+    }
+}
+
 fn check_updates(settings: &Settings, mut on_line: impl FnMut(String)) -> Result<UpdateState> {
     let current_system = get_current_system()?;
     let system_name = match settings.system_name.clone() {
@@ -310,14 +337,9 @@ fn check_updates(settings: &Settings, mut on_line: impl FnMut(String)) -> Result
 
     // lib.nixosSystem has no `system` attribute. The built system path lives at
     // config.system.build.toplevel, which is what /run/current-system points at.
-    let eval_cmd = format!(
-        "{}#nixosConfigurations.{}.config.system.build.toplevel",
-        settings.flake_uri.trim_end_matches('/'),
-        system_name
-    );
+    let eval_cmd = eval_attribute(&settings.flake_uri, &system_name);
 
-    let (has_update, remote_system, last_error) = match eval_remote_system(eval_cmd, &mut on_line)
-    {
+    let (has_update, remote_system, last_error) = match eval_remote_system(eval_cmd, &mut on_line) {
         Ok(remote) => {
             let has_update = remote != current_system;
             info!(
@@ -354,12 +376,16 @@ fn check_updates(settings: &Settings, mut on_line: impl FnMut(String)) -> Result
 /// on its own executor, not on the runtime #[tokio::main] builds, so a tokio
 /// timer or spawn_blocking here panics with "no reactor running" whenever the
 /// check is entered over D-Bus.
-fn eval_remote_system(
+fn eval_remote_system(eval_cmd: String, on_line: impl FnMut(String)) -> Result<String, String> {
+    eval_remote_system_with_timeout(eval_cmd, on_line, EVAL_TIMEOUT)
+}
+
+fn eval_remote_system_with_timeout(
     eval_cmd: String,
     mut on_line: impl FnMut(String),
+    timeout: StdDuration,
 ) -> Result<String, String> {
-    let (result_tx, result_rx) =
-        mpsc::channel::<Result<(ExitStatus, Vec<u8>, String), String>>();
+    let (result_tx, result_rx) = mpsc::channel::<Result<(ExitStatus, Vec<u8>, String), String>>();
     let (line_tx, line_rx) = mpsc::channel::<String>();
 
     std::thread::spawn(move || {
@@ -416,7 +442,7 @@ fn eval_remote_system(
         }
     });
 
-    let deadline = Instant::now() + EVAL_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     loop {
         match result_rx.recv_timeout(StdDuration::from_millis(50)) {
             Ok(Ok((status, stdout, stderr))) => {
@@ -434,7 +460,7 @@ fn eval_remote_system(
             Err(RecvTimeoutError::Timeout) => {
                 drain_progress(&line_rx, &mut on_line);
                 if Instant::now() >= deadline {
-                    return Err(format!("nix eval did not finish within {EVAL_TIMEOUT:?}"));
+                    return Err(format!("nix eval did not finish within {timeout:?}"));
                 }
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -495,19 +521,7 @@ async fn main() -> Result<()> {
     // The name is taken before the first nix eval. Under Type=dbus systemd waits
     // for the name, and a cold eval of a large flake can outlast that wait.
     let daemon = Daemon {
-        state: std::sync::Arc::new(std::sync::RwLock::new(UpdateState {
-            has_update: false,
-            current_system: "unknown".to_string(),
-            remote_system: None,
-            last_error: None,
-            last_check: chrono::Local::now().to_rfc3339(),
-            flake_uri: settings.flake_uri.clone(),
-            system_name: settings
-                .system_name
-                .clone()
-                .unwrap_or_else(|| "unknown".to_string()),
-            checking: false,
-        })),
+        state: std::sync::Arc::new(std::sync::RwLock::new(initial_state(&settings))),
         settings: settings.clone(),
         progress: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
     };
@@ -548,6 +562,9 @@ async fn main() -> Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 fn parse_duration(s: &str) -> Option<Duration> {
     let s = s.trim();

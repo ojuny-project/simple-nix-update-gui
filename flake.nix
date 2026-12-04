@@ -177,6 +177,24 @@
             echo ${self.checks.${system}.gui} >/dev/null
             touch $out
           '';
+          hydra-jobs =
+            assert builtins.attrNames self.hydraJobs == [ "x86_64-linux" ];
+            assert self.hydraJobs.x86_64-linux ? full;
+            pkgs.runCommand "check-hydra-jobs" { } ''
+              touch $out
+            '';
+        }
+        // import ./tests/light-nix/checks.nix {
+          inherit self pkgs lib;
+          source = ./.;
+        }
+        // import ./tests/heavy-nix/checks.nix {
+          inherit
+            self
+            pkgs
+            lib
+            system
+            ;
         };
 
         devShells.default = pkgs.mkShell {
@@ -194,7 +212,18 @@
       }
     )
     // {
-      hydraJobs = self.checks;
+      hydraJobs = {
+        x86_64-linux = {
+          full = nixpkgs.legacyPackages.x86_64-linux.buildEnv {
+            name = "simple-nix-update-gui-full";
+            paths = [
+              self.packages.x86_64-linux.gui
+              self.packages.x86_64-linux.daemon
+            ];
+          };
+          checks = self.checks.x86_64-linux;
+        };
+      };
       lib.mkBinary = mkBinary;
       nixosModules.default = import ./modules/nixos.nix self;
       nixosModules.simple-nix-update-gui = import ./modules/nixos.nix self;
