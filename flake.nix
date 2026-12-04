@@ -214,13 +214,25 @@
     // {
       hydraJobs = {
         x86_64-linux = {
-          full = nixpkgs.legacyPackages.x86_64-linux.buildEnv {
-            name = "simple-nix-update-gui-full";
-            paths = [
-              self.packages.x86_64-linux.gui
-              self.packages.x86_64-linux.daemon
-            ];
-          };
+          full =
+            let
+              pkgs = nixpkgs.legacyPackages.x86_64-linux;
+              lib = pkgs.lib;
+              packageOutputs = lib.filterAttrs (_: lib.isDerivation) self.packages.x86_64-linux;
+              nixosOutputs = lib.mapAttrs (_: config: config.config.system.build.toplevel) (
+                lib.filterAttrs (
+                  _: config:
+                  let
+                    toplevel = config.config.system.build.toplevel or null;
+                  in
+                  toplevel != null && toplevel.system == "x86_64-linux"
+                ) (self.nixosConfigurations or { })
+              );
+            in
+            pkgs.buildEnv {
+              name = "simple-nix-update-gui-full";
+              paths = lib.attrValues (packageOutputs // nixosOutputs);
+            };
           checks = self.checks.x86_64-linux;
         };
       };
