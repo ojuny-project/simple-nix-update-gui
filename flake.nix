@@ -112,7 +112,6 @@
                   [
                     nix
                     git
-                    nix-output-monitor
                     openssh
                     coreutils
                     util-linux
@@ -120,7 +119,8 @@
                     nixos-rebuild
                   ]
                 )
-              }:/run/wrappers/bin:/run/current-system/sw/bin"
+              }:/run/wrappers/bin:/run/current-system/sw/bin" \
+              --suffix PATH : "${pkgs.nix-output-monitor}/bin"
           '';
         };
 
