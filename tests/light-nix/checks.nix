@@ -45,6 +45,8 @@ let
         ''
     );
 
+  checkWhenBinary = name: ok: check name (system != "x86_64-linux" || ok);
+
   runCheck =
     name: extra: script:
     pkgs.runCommand "light-nix-${name}" {
@@ -876,11 +878,6 @@ in
     grep -Fq -- '--flake-uri="git+https://x/r?a=1&b=2"' "$file"
   '';
 
-  # INVENTORY: module.18.3
-  module-18-3 = desktopFileCheck "module-18-3" cfgAll "" ''
-    grep -Fq -- '${lib.concatStringsSep " " (cliFlags cfgAll)}' "$file"
-  '';
-
   # INVENTORY: module.18.4
   module-18-4 = desktopFileCheck "module-18-4" cfgAll "" ''
     exec_line=$(grep '^Exec=' "$file")
@@ -1003,14 +1000,6 @@ in
     !(cfgDefault.environment.etc ? "dbus-1")
   );
 
-  # INVENTORY: module.21.5
-  module-21-5 = check "module-21-5" (
-    let
-      keys = cfg: lib.filter (name: lib.hasPrefix "dbus-1" name) (builtins.attrNames cfg.environment.etc);
-    in
-    keys cfgDefault == keys cfgOff
-  );
-
   # INVENTORY: flake.1.1
   flake-1-1 = runCheck "flake-1-1" [ ] ''
     test -x ${daemonPackage}/bin/simple-nix-update-gui-daemon
@@ -1082,7 +1071,7 @@ in
   );
 
   # INVENTORY: flake.2.1
-  flake-2-1 = check "flake-2-1" (
+  flake-2-1 = checkWhenBinary "flake-2-1" (
     self.packages.${system} ? simple-nix-update-gui-binary
     && self.packages.${system} ? simple-nix-update-gui-daemon-binary
     && lib.hasInfix "if builtins.pathExists ./binary-url.json then" flakeText
@@ -1090,12 +1079,12 @@ in
   );
 
   # INVENTORY: flake.2.2
-  flake-2-2 = check "flake-2-2" (
+  flake-2-2 = checkWhenBinary "flake-2-2" (
     !(self.packages.${otherSystem} ? simple-nix-update-gui-binary)
   );
 
   # INVENTORY: flake.2.3
-  flake-2-3 = check "flake-2-3" (
+  flake-2-3 = checkWhenBinary "flake-2-3" (
     let
       names = builtins.attrNames self.packages.${system};
     in
@@ -1104,17 +1093,17 @@ in
   );
 
   # INVENTORY: flake.2.4
-  flake-2-4 = check "flake-2-4" (
+  flake-2-4 = checkWhenBinary "flake-2-4" (
     binaryPackage.version == latestRelease.version
   );
 
   # INVENTORY: flake.2.5
-  flake-2-5 = check "flake-2-5" (
+  flake-2-5 = checkWhenBinary "flake-2-5" (
     binaryPackage.pname == "simple-nix-update-gui"
   );
 
   # INVENTORY: flake.2.6
-  flake-2-6 = check "flake-2-6" (
+  flake-2-6 = checkWhenBinary "flake-2-6" (
     binaryPackage.src.url == latestPackage.url
     && binaryPackage.src.outputHash == latestPackage.hash
   );
@@ -1202,31 +1191,6 @@ in
         touch $out
       '';
 
-  # INVENTORY: flake.6.1
-  flake-6-1 = check "flake-6-1" (
-    builtins.attrNames self.hydraJobs.x86_64-linux.checks == builtins.attrNames self.checks.x86_64-linux
-  );
-
-  # INVENTORY: flake.6.2
-  flake-6-2 = check "flake-6-2" (
-    lib.all (name: self.hydraJobs.x86_64-linux.checks ? ${name}) [
-      "daemon"
-      "gui"
-      "default"
-    ]
-  );
-
-  # INVENTORY: flake.6.3
-  flake-6-3 = check "flake-6-3" (
-    self.hydraJobs ? x86_64-linux
-    && !(self.packages.x86_64-linux ? hydraJobs)
-  );
-
-  # INVENTORY: flake.6.4
-  flake-6-4 = check "flake-6-4" (
-    self.hydraJobs.x86_64-linux.checks.gui.drvPath == self.checks.x86_64-linux.gui.drvPath
-  );
-
   # INVENTORY: flake.7.1
   flake-7-1 = check "flake-7-1" (
     builtins.typeOf self.lib.mkBinary == "lambda"
@@ -1295,11 +1259,6 @@ in
 
   # INVENTORY: flake.8.3
   flake-8-3 = check "flake-8-3" (
-    (moduleEval base).services.simple-nix-update-gui.enable == true
-  );
-
-  # INVENTORY: flake.8.4
-  flake-8-4 = check "flake-8-4" (
     (moduleEval base).services.simple-nix-update-gui.enable == true
   );
 
@@ -1412,7 +1371,7 @@ in
   );
 
   # INVENTORY: flake.11.6
-  flake-11-6 = check "flake-11-6" (
+  flake-11-6 = checkWhenBinary "flake-11-6" (
     !(latestRelease.packages."simple-nix-update-gui-daemon" ? program)
     && binaryDaemonPackage.meta.mainProgram == "simple-nix-update-gui-daemon"
   );

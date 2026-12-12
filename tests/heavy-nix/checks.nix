@@ -22,6 +22,7 @@ let
       };
 
       environment.systemPackages = [
+        pkgs.hello
         pkgs.dbus
         pkgs.jq
         pkgs.util-linux
