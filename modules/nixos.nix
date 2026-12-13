@@ -50,7 +50,14 @@ with lib; let
   # Quoted because these flags end up in the Exec line of a desktop entry,
   # where the Desktop Entry Specification lists ?, #, and & as reserved
   # characters. Flake URIs use them, for example git+https://host/repo?ref=main.
-  cliFlags = concatStringsSep " " (map (setting: "--${setting.name}=\"${setting.value}\"") settings);
+  # A literal $ must be backslash-escaped in a quoted Exec argument, or
+  # desktop-file-validate (run by makeDesktopItem) rejects the file. The GUI
+  # still receives "$HOME/repos/nix-config" and expands it at startup.
+  escapeDesktopValue = value: replaceStrings [ "\\" "$" ] [ "\\\\" "\\$" ] value;
+
+  cliFlags = concatStringsSep " " (
+    map (setting: "--${setting.name}=\"${escapeDesktopValue setting.value}\"") settings
+  );
 
   # systemd reliably strips quotes only when they wrap a whole argument (the
   # form systemd-xdg-autostart-generator emits), so the user unit quotes each

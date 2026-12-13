@@ -227,6 +227,8 @@ let
     lib.findFirst (package: (package.name or "") == "simple-nix-update-gui.desktop") null
       cfg.environment.systemPackages;
 
+  escapeDesktopValue = value: lib.replaceStrings [ "\\" "$" ] [ "\\\\" "\\$" ] value;
+
   cliFlags =
     cfg:
     let
@@ -234,13 +236,13 @@ let
       name = systemNameOf cfg;
     in
     [
-      "--flake-uri=\"${c.flakeUri}\""
-      "--system-name=\"${name}\""
+      "--flake-uri=\"${escapeDesktopValue c.flakeUri}\""
+      "--system-name=\"${escapeDesktopValue name}\""
       "--use-nom=\"${lib.boolToString c.useNom}\""
       "--auto-notify=\"${lib.boolToString c.autoNotify}\""
-      "--check-interval=\"${c.checkInterval}\""
-      "--bus-name=\"${c.busName}\""
-      "--clone-path=\"${c.clonePath}\""
+      "--check-interval=\"${escapeDesktopValue c.checkInterval}\""
+      "--bus-name=\"${escapeDesktopValue c.busName}\""
+      "--clone-path=\"${escapeDesktopValue c.clonePath}\""
     ];
 
   unitFlags =
@@ -571,10 +573,11 @@ in
   );
 
   # INVENTORY: module.10.2
-  module-10-2 = check "module-10-2" (
-    lib.hasInfix "SNU_CLONE_PATH=\$HOME/custom" (settingsText cfgCloneCustom)
-    && lib.hasInfix "\"--clone-path=\$HOME/custom\"" (trayUnit cfgCloneCustom).serviceConfig.ExecStart
-  );
+  module-10-2 = desktopFileCheck "module-10-2" cfgCloneCustom "" ''
+    grep -Fq 'SNU_CLONE_PATH=$HOME/custom' ${pkgs.writeText "settings-clone" (settingsText cfgCloneCustom)}
+    grep -Fq '"--clone-path=$HOME/custom"' ${pkgs.writeText "tray-exec" (trayUnit cfgCloneCustom).serviceConfig.ExecStart}
+    grep -Fq -- '--clone-path="\$HOME/custom"' "$file"
+  '';
 
   # INVENTORY: module.10.3
   module-10-3 = check "module-10-3" (
