@@ -680,17 +680,20 @@ fn eval_polls_result_channel_quickly() {
 fn eval_drains_progress_before_timeout() {
     let _guard = lock();
     let dir = temp_dir("drain");
+    // The child prints at once and then stays alive well past the deadline.
+    // The deadline is generous enough for an emulated aarch64 builder to start
+    // it, so the test measures draining, not scheduler latency.
     write_exe(
         &dir,
         "nix",
-        "echo one >&2; echo two >&2; echo three >&2; sleep 1",
+        "echo one >&2; echo two >&2; echo three >&2; sleep 10",
     );
     let _path = PathGuard::prepend(&dir);
     let mut lines = Vec::new();
     let error = eval_remote_system_with_timeout(
         "attr".to_string(),
         |line| lines.push(line),
-        StdDuration::from_millis(150),
+        StdDuration::from_secs(5),
     )
     .unwrap_err();
     assert!(error.starts_with("nix eval did not finish"));
@@ -1149,6 +1152,31 @@ fn missing_nix_has_clear_error() {
     let _path = PathGuard::only(&dir);
     let error = eval_remote_system("attr".to_string(), |_| {}).unwrap_err();
     assert!(error.starts_with("could not run nix eval: "));
+}
+
+// A missing program under qemu-user emulation exits 127 with empty stderr
+// instead of failing the spawn, so the failure has to be named from the status.
+#[test]
+fn silent_exit_127_is_reported_as_could_not_run_nix() {
+    let _guard = lock();
+    let dir = temp_dir("nix-127");
+    write_exe(&dir, "nix", "exit 127");
+    let _path = PathGuard::prepend(&dir);
+    let error = eval_remote_system("attr".to_string(), |_| {}).unwrap_err();
+    assert!(error.starts_with("could not run nix eval: "), "{error}");
+}
+
+#[test]
+fn silent_exit_127_from_readlink_is_an_error() {
+    let _guard = lock();
+    let dir = temp_dir("readlink-127");
+    write_exe(&dir, "readlink", "exit 127");
+    let _path = PathGuard::prepend(&dir);
+    let error = get_current_system().unwrap_err();
+    assert!(
+        error.to_string().contains("could not run readlink"),
+        "{error}"
+    );
 }
 
 // INVENTORY: daemon.20.2

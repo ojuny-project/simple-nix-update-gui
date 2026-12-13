@@ -280,16 +280,20 @@ fn get_current_system() -> Result<String> {
     let output = Command::new("readlink")
         .arg("/run/current-system")
         .output()?;
-    if !output.status.success() {
-        // Fallback to profile
-        let output = Command::new("readlink")
-            .arg("-f")
-            .arg("/nix/var/nix/profiles/system")
-            .output()?;
-        Ok(String::from_utf8(output.stdout)?.trim().to_string())
-    } else {
-        Ok(String::from_utf8(output.stdout)?.trim().to_string())
+    if output.status.success() {
+        return Ok(String::from_utf8(output.stdout)?.trim().to_string());
     }
+    // Fallback to profile
+    let output = Command::new("readlink")
+        .arg("-f")
+        .arg("/nix/var/nix/profiles/system")
+        .output()?;
+    if !output.status.success() {
+        let reason = command_not_run("readlink", output.status)
+            .unwrap_or_else(|| format!("readlink exited with {}", output.status));
+        anyhow::bail!("could not read current system: {reason}");
+    }
+    Ok(String::from_utf8(output.stdout)?.trim().to_string())
 }
 
 fn get_hostname() -> String {
@@ -449,8 +453,11 @@ fn eval_remote_system_with_timeout(
                 drain_progress(&line_rx, &mut on_line);
                 return if status.success() {
                     Ok(text(&stdout))
-                } else {
+                } else if !stderr.is_empty() {
                     Err(text(stderr.as_bytes()))
+                } else {
+                    Err(command_not_run("nix eval", status)
+                        .unwrap_or_else(|| format!("nix eval exited with {status}")))
                 };
             }
             Ok(Err(error)) => {
@@ -479,6 +486,22 @@ fn drain_progress(line_rx: &mpsc::Receiver<String>, on_line: &mut impl FnMut(Str
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_string()
+}
+
+/// qemu-user emulation runs `execvp` without reporting a missing program to the
+/// parent: the child exits 127 (or 126 for a file it cannot execute) with empty
+/// stderr, so `Command::spawn` looks successful. Name that case instead of
+/// surfacing an empty error.
+fn command_not_run(program: &str, status: ExitStatus) -> Option<String> {
+    match status.code() {
+        Some(127) => Some(format!(
+            "could not run {program}: command not found (exit status {status})"
+        )),
+        Some(126) => Some(format!(
+            "could not run {program}: command not executable (exit status {status})"
+        )),
+        _ => None,
+    }
 }
 
 async fn is_reboot_needed() -> Result<bool> {

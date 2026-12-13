@@ -1133,10 +1133,14 @@ in
   );
 
   # INVENTORY: flake.3.4
-  flake-3-4 = runCheck "flake-3-4" [ ] ''
-    grep -Fq 'exec nix flake check "$@"' ${self.apps.${system}.ci.program}
-    touch $out
-  '';
+  # The app text is the definition of what the ci script executes. Checking it
+  # here keeps the assertion on the flake's own source instead of requiring a
+  # large `ci` output to be substituted before the light check can run.
+  flake-3-4 = check "flake-3-4" (
+    lib.hasInfix ''exec nix flake check "$@"'' flakeText
+    && self.apps.${system}.ci.type == "app"
+    && lib.hasSuffix "/bin/ci" self.apps.${system}.ci.program
+  );
 
   # INVENTORY: flake.3.5
   flake-3-5 = check "flake-3-5" (

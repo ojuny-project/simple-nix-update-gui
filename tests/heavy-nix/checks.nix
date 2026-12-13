@@ -31,6 +31,7 @@ let
 
   startDaemon = ''
     machine.wait_for_unit("multi-user.target")
+    machine.succeed("test -x /run/current-system/sw/bin/hello")
     machine.succeed("loginctl enable-linger tester")
     machine.wait_for_unit("user@1000.service")
     machine.succeed("mkdir -p /run/user/1000")
