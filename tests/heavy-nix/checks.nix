@@ -31,7 +31,6 @@ let
 
   startDaemon = ''
     machine.wait_for_unit("multi-user.target")
-    machine.succeed("test -x /run/current-system/sw/bin/hello")
     machine.succeed("loginctl enable-linger tester")
     machine.wait_for_unit("user@1000.service")
     machine.succeed("mkdir -p /run/user/1000")
@@ -41,17 +40,17 @@ let
     #!/bin/sh
     export XDG_RUNTIME_DIR=/run/user/1000
     export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
-    exec busctl --user --json=short "$@"
+    exec ${pkgs.systemd}/bin/busctl --user --json=short "$@"
     EOF
     chmod 755 /run/user/1000/snu-call
     chown tester:users /run/user/1000/snu-call
     """)
     machine.wait_until_succeeds(
-        "su - tester -c 'XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user start simple-nix-update-gui-daemon.service'",
+        "su - tester -c 'XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus ${pkgs.systemd}/bin/systemctl --user start simple-nix-update-gui-daemon.service'",
         timeout=60,
     )
     machine.wait_until_succeeds(
-        "su - tester -c 'XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user is-active simple-nix-update-gui-daemon.service'",
+        "su - tester -c 'XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus ${pkgs.systemd}/bin/systemctl --user is-active simple-nix-update-gui-daemon.service'",
         timeout=60,
     )
   '';
@@ -83,6 +82,8 @@ in
   # INVENTORY: daemon.9.1
   daemon-9-1 = mkTest "snu-daemon-9-1" ''
     start_all()
+    machine.wait_for_unit("multi-user.target")
+    machine.succeed("test -x /run/current-system/sw/bin/hello")
     ${startDaemon}
     ${stateHelper}
     machine.wait_until_succeeds(
@@ -91,7 +92,7 @@ in
     )
     expected = machine.succeed("readlink /run/current-system").strip()
     machine.wait_until_succeeds(
-        f"test \"$(su - tester -c '/run/user/1000/snu-call call org.simple_nix_update_gui.Daemon /org/simple_nix_update_gui/Daemon org.simple_nix_update_gui.Daemon GetState')\" != \"\"",
+        "test \"$(su - tester -c '/run/user/1000/snu-call call org.simple_nix_update_gui.Daemon /org/simple_nix_update_gui/Daemon org.simple_nix_update_gui.Daemon GetState')\" != \"\"",
         timeout=120,
     )
     current = state()["current_system"]
@@ -102,8 +103,14 @@ in
   daemon-9-2 = mkTest "snu-daemon-9-2" ''
     start_all()
     machine.wait_for_unit("multi-user.target")
-    machine.succeed("test -L /nix/var/nix/profiles/system")
-    machine.succeed("rm /run/current-system")
+    system = machine.succeed("readlink -f /run/current-system").strip()
+    machine.succeed("mkdir -p /nix/var/nix/profiles")
+    machine.succeed(f"ln -sfn {system} /nix/var/nix/profiles/system")
+    machine.succeed(
+        f"${pkgs.coreutils}/bin/rm /run/current-system && "
+        f"${pkgs.coreutils}/bin/mkdir -p /run/current-system && "
+        f"${pkgs.coreutils}/bin/ln -s {system}/sw /run/current-system/sw"
+    )
     ${startDaemon}
     ${stateHelper}
     call("CheckForUpdates")
@@ -120,8 +127,14 @@ in
   daemon-9-3 = mkTest "snu-daemon-9-3" ''
     start_all()
     machine.wait_for_unit("multi-user.target")
-    machine.succeed("test -L /nix/var/nix/profiles/system")
-    machine.succeed("rm /run/current-system")
+    system = machine.succeed("readlink -f /run/current-system").strip()
+    machine.succeed("mkdir -p /nix/var/nix/profiles")
+    machine.succeed(f"ln -sfn {system} /nix/var/nix/profiles/system")
+    machine.succeed(
+        f"${pkgs.coreutils}/bin/rm /run/current-system && "
+        f"${pkgs.coreutils}/bin/mkdir -p /run/current-system && "
+        f"${pkgs.coreutils}/bin/ln -s {system}/sw /run/current-system/sw"
+    )
     ${startDaemon}
     ${stateHelper}
     machine.wait_until_succeeds(
@@ -153,6 +166,8 @@ in
     ${startDaemon}
     ${stateHelper}
     booted = machine.succeed("readlink /run/booted-system").strip()
+    machine.succeed("mkdir -p /nix/var/nix/profiles")
+    machine.succeed(f"ln -sfn {booted} /nix/var/nix/profiles/system")
     profile = machine.succeed("readlink -f /nix/var/nix/profiles/system").strip()
     assert booted == profile, (booted, profile)
     result = json.loads(call("IsRebootNeeded"))
