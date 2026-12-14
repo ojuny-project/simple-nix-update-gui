@@ -1201,12 +1201,22 @@ fn pinned_env(home: &str) -> String {
     format!("export HOME='{home}' && cd '{home}' && ")
 }
 
+/// Single-quote a value for the POSIX shell, escaping embedded quotes so a
+/// branch name or URL cannot end the quote and inject a command.
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 /// A git+ flake URI names a repository that a root-run nixos-rebuild cannot
 /// fetch: sudo resets HOME to /root, which holds no git credentials. So the
 /// command first clones or pulls the repository into clone_path as the
 /// invoking user, and the rebuild then runs from that local path. Returns the
 /// shell snippet (ending in "&& ") and the flake root to rebuild from;
 /// non-git URIs need no clone and come back unchanged.
+///
+/// A `ref=` parameter selects the branch: a fresh clone checks it out with
+/// `--branch`, and an existing clone is fetched, checked out and fast-forwarded
+/// so the rebuild always sees that branch instead of whatever it was on.
 fn git_sync_command(flake_uri: &str, clone_path: &str) -> (String, String) {
     let Some(rest) = flake_uri.strip_prefix("git+") else {
         return (String::new(), flake_uri.to_string());
@@ -1216,10 +1226,12 @@ fn git_sync_command(flake_uri: &str, clone_path: &str) -> (String, String) {
         None => (rest, ""),
     };
     let mut flake_root = clone_path.to_string();
+    let mut branch: Option<&str> = None;
     let mut ignored: Vec<&str> = Vec::new();
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         match pair.split_once('=') {
             Some(("dir", dir)) => flake_root = format!("{}/{}", clone_path, dir),
+            Some(("ref", reference)) => branch = Some(reference),
             _ => ignored.push(pair),
         }
     }
@@ -1230,11 +1242,21 @@ fn git_sync_command(flake_uri: &str, clone_path: &str) -> (String, String) {
             ignored.join(" ")
         ));
     }
-    sync.push_str(&format!(
-        "if [ -d '{clone}/.git' ]; then git -C '{clone}' pull; else mkdir -p '{clone}' && git clone '{url}' '{clone}'; fi && ",
-        clone = clone_path,
-        url = location,
-    ));
+    let clone = shell_quote(clone_path);
+    let url = shell_quote(location);
+    match branch {
+        Some(branch) => {
+            let branch = shell_quote(branch);
+            sync.push_str(&format!(
+                "if [ -d {clone}/.git ]; then git -C {clone} fetch origin {branch} && git -C {clone} checkout {branch} && git -C {clone} pull --ff-only; else mkdir -p {clone} && git clone --branch {branch} {url} {clone}; fi && ",
+            ));
+        }
+        None => {
+            sync.push_str(&format!(
+                "if [ -d {clone}/.git ]; then git -C {clone} pull; else mkdir -p {clone} && git clone {url} {clone}; fi && ",
+            ));
+        }
+    }
     (sync, flake_root)
 }
 

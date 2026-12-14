@@ -883,8 +883,8 @@ fn non_git_dir_query_is_not_parsed() {
 // INVENTORY: rebuild.6.1
 #[test]
 fn ignored_params_warning() {
-    let (sync, _) = git_sync_command("git+https://x/r?ref=main", "/tmp/clone");
-    assert!(sync.contains("warning: ignoring flake URI params: ref=main"));
+    let (sync, _) = git_sync_command("git+https://x/r?foo=1", "/tmp/clone");
+    assert!(sync.contains("warning: ignoring flake URI params: foo=1"));
 }
 
 // INVENTORY: rebuild.6.2
@@ -897,7 +897,7 @@ fn ignored_params_are_space_separated() {
 // INVENTORY: rebuild.6.3
 #[test]
 fn warning_precedes_clone() {
-    let (sync, _) = git_sync_command("git+https://x/r?ref=main", "/tmp/clone");
+    let (sync, _) = git_sync_command("git+https://x/r?foo=1", "/tmp/clone");
     assert!(
         sync.find("warning: ignoring flake URI params").unwrap() < sync.find("git clone").unwrap()
     );
@@ -928,9 +928,61 @@ fn pair_without_equals_is_listed() {
 // INVENTORY: rebuild.6.7
 #[test]
 fn ignored_params_do_not_reach_git() {
-    let (sync, _) = git_sync_command("git+https://x/r?ref=main", "/tmp/clone");
+    let (sync, _) = git_sync_command("git+https://x/r?foo=1", "/tmp/clone");
     let clone = sync.split("git clone").nth(1).unwrap();
-    assert!(!clone.contains("ref=main"));
+    assert!(!clone.contains("foo=1"));
+}
+
+// INVENTORY: rebuild.15.1
+#[test]
+fn ref_query_selects_clone_branch() {
+    let (sync, _) = git_sync_command("git+https://x/r?ref=main", "/tmp/clone");
+    assert!(sync.contains("git clone --branch 'main' 'https://x/r' '/tmp/clone'"));
+}
+
+// INVENTORY: rebuild.15.2
+#[test]
+fn ref_query_updates_existing_clone() {
+    let (sync, _) = git_sync_command("git+https://x/r?ref=main", "/tmp/clone");
+    assert!(sync.contains("git -C '/tmp/clone' fetch origin 'main'"));
+    assert!(sync.contains("git -C '/tmp/clone' checkout 'main'"));
+    assert!(sync.contains("git -C '/tmp/clone' pull --ff-only"));
+}
+
+// INVENTORY: rebuild.15.3
+#[test]
+fn ref_query_is_not_an_ignored_param() {
+    let (sync, _) = git_sync_command("git+https://x/r?ref=main", "/tmp/clone");
+    assert!(!sync.contains("warning: ignoring flake URI params"));
+    assert!(!sync.contains("ref=main"));
+}
+
+// INVENTORY: rebuild.15.4
+#[test]
+fn ref_and_dir_queries_combine() {
+    let (sync, root) = git_sync_command("git+https://x/r?ref=dev&dir=sub", "/tmp/clone");
+    assert_eq!(root, "/tmp/clone/sub");
+    assert!(sync.contains("git clone --branch 'dev' 'https://x/r' '/tmp/clone'"));
+    assert!(sync.contains("git -C '/tmp/clone' fetch origin 'dev'"));
+    assert!(!sync.contains("warning: ignoring flake URI params"));
+}
+
+// INVENTORY: rebuild.15.5
+#[test]
+fn absent_ref_keeps_plain_clone_and_pull() {
+    let (sync, _) = git_sync_command("git+https://x/r", "/tmp/clone");
+    assert!(sync.contains("git -C '/tmp/clone' pull"));
+    assert!(sync.contains("git clone 'https://x/r' '/tmp/clone'"));
+    assert!(!sync.contains("--branch"));
+    assert!(!sync.contains("fetch origin"));
+    assert!(!sync.contains("checkout"));
+}
+
+// INVENTORY: rebuild.15.6
+#[test]
+fn ref_value_is_shell_quoted() {
+    let (sync, _) = git_sync_command("git+https://x/r?ref=a'b", "/tmp/clone");
+    assert!(sync.contains("'a'\\''b'"));
 }
 
 // INVENTORY: rebuild.7.1

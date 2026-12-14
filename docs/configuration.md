@@ -36,7 +36,7 @@ initial check immediately at startup and then keeps checking on
 
 | CLI flag | Env var | Default | Description |
 |---------|---------|---------|-------------|
-| `--flake-uri` | `SNU_FLAKE_URI` | `path:/etc/nixos` | Flake URI to use for rebuilds |
+| `--flake-uri` | `SNU_FLAKE_URI` | `path:/etc/nixos` | Flake URI to use for rebuilds. A `git+` URI may select a branch with `ref=`, e.g. `git+https://github.com/owner/repo?ref=main` |
 | `--system-name` | `SNU_SYSTEM_NAME` | hostname | System configuration name |
 | `--use-nom` | `SNU_USE_NOM` | `true` | Pipe nixos-rebuild output through `nix-output-monitor` (nom) if available |
 | `--auto-notify` | `SNU_AUTO_NOTIFY` | `true` | Send a desktop notification the first time an update is seen, and on every later `no update -> update` transition |
@@ -48,6 +48,28 @@ initial check immediately at startup and then keeps checking on
 Booleans are always written out explicitly by the NixOS module, including when
 false, because both binaries fall back to `true` when a value is absent. Use
 `--use-nom=false` or `SNU_USE_NOM=false` when running by hand.
+
+### Branch selection
+
+For a `git+` flake URI, a `ref=` query parameter selects the branch that the
+GUI clones or updates in `clonePath` before the rebuild:
+
+```text
+git+https://github.com/owner/repo?ref=main
+```
+
+With `ref=`, a fresh clone runs `git clone --branch <branch>`, and an existing
+clone runs `git fetch origin <branch>`, `git checkout <branch>`, then
+`git pull --ff-only`. Without `ref=`, the existing clone is pulled on whatever
+branch it is already on. A `dir=` parameter is still appended to the clone path
+for the flake reference, and `ref=` and `dir=` can be combined:
+
+```text
+git+https://github.com/owner/repo?ref=dev&dir=nixos
+```
+
+Other query parameters are ignored with a warning. Non-`git+` flake URIs are
+used unchanged, so their `ref=` has no effect on the clone step.
 
 ### NixOS module options
 
@@ -73,6 +95,6 @@ restarts on failure, writes
 
 1. **Update detection**: Compares the path of the active system (`/run/current-system`, symlink to a store path, updated by every activation) with the evaluated system derivation for `flakeUri#nixosConfigurations.<systemName>.system`. If they differ, an update is available.
 2. **Notifications**: The GUI sends a desktop notification via `notify-rust` the first time it sees an update, and again on each `no update -> update` transition. The daemon itself sends none.
-3. **Rebuilds**: The GUI first clones or pulls the flake repository into `clonePath` as the invoking user, so the git operation keeps that user's credentials and the rebuild itself never needs them. It then launches `nixos-rebuild` against the local path with the chosen action in an embedded VTE terminal. `build` runs unprivileged; `boot` and `switch` run through `sudo`, which prompts for a password in the terminal. Output can be piped through `nom` for better formatting. Non-`git+` flake URIs skip the clone step and are used directly.
+3. **Rebuilds**: The GUI first clones or pulls the flake repository into `clonePath` as the invoking user, so the git operation keeps that user's credentials and the rebuild itself never needs them. For a `git+` URI with `ref=`, that clone or update targets the named branch (see [Branch selection](#branch-selection)). It then launches `nixos-rebuild` against the local path with the chosen action in an embedded VTE terminal. `build` runs unprivileged; `boot` and `switch` run through `sudo`, which prompts for a password in the terminal. Output can be piped through `nom` for better formatting. Non-`git+` flake URIs skip the clone step and are used directly.
 4. **Tray**: With `--tray`, the GUI starts without a window, shows a status icon (Open, Check now, Quit), and closing the window hides it instead of exiting. Without `--tray`, closing the window exits, because there would be no icon to bring the window back.
 5. **Daemon unavailable**: The GUI shows a banner, keeps working with its own `flakeUri`/`systemName`, and retries when the banner's Retry button is pressed.
