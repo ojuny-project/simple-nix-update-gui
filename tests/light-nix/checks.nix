@@ -1299,7 +1299,7 @@ in
 
   # INVENTORY: flake.9.5
   flake-9-5 = check "flake-9-5" (
-    (configurationOf cfgDefault).package.drvPath == self.packages.x86_64-linux.gui.drvPath
+    (configurationOf cfgDefault).package.drvPath == self.packages.${system}.gui.drvPath
   );
 
   # INVENTORY: flake.10.1
